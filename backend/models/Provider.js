@@ -58,14 +58,15 @@ const providerSchema = new mongoose.Schema(
     },
 
     // NEW: Provider email
+    // Provider email
     email: {
       type: String,
-      required: true,
+      required: [true, "Provider email is required"],
       trim: true,
       lowercase: true,
       match: [
-        /^[^\s@]+@[^\s@]+\.[^\s@]+$/,
-        "Please enter a valid email address.",
+        /^[a-zA-Z0-9._%+-]+@(?:gmail\.com|yahoo\.com|[a-zA-Z0-9.-]+\.ac\.in)$/i,
+        "Only Gmail, Yahoo or academic (.ac.in) email addresses are allowed.",
       ],
     },
 

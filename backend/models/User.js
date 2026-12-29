@@ -11,10 +11,16 @@ const userSchema = new mongoose.Schema(
 
     email: {
       type: String,
-      required: true,
+      required: [true, "Email is required"],
       unique: true,
       lowercase: true,
       trim: true,
+
+      // Allow Gmail and Indian academic email addresses.
+      match: [
+        /^[a-zA-Z0-9._%+-]+@(?:gmail\.com|[a-zA-Z0-9.-]+\.ac\.in)$/i,
+        "Only Gmail (@gmail.com) or academic (.ac.in) email addresses are allowed",
+      ],
     },
 
     phone: {
@@ -123,7 +129,7 @@ const userSchema = new mongoose.Schema(
 // Create a geospatial index for location-based queries.
 userSchema.index({ location: "2dsphere" });
 
-// Hash password before saving
+// Hash password before saving.
 userSchema.pre("save", async function () {
   if (!this.isModified("password")) {
     return;
@@ -132,12 +138,12 @@ userSchema.pre("save", async function () {
   this.password = await bcrypt.hash(this.password, 10);
 });
 
-// Compare passwords
+// Compare passwords.
 userSchema.methods.comparePassword = async function (enteredPassword) {
   return bcrypt.compare(enteredPassword, this.password);
 };
 
-// Remove password from JSON responses
+// Remove sensitive information from JSON responses.
 userSchema.methods.toJSON = function () {
   const user = this.toObject();
 

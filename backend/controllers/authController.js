@@ -5,6 +5,18 @@ const sendEmail = require("../utils/sendEmail");
 const bcrypt = require("bcryptjs");
 
 // ========================================
+// EMAIL VALIDATION
+// ========================================
+
+// Customer: Gmail or Indian academic email.
+const customerEmailRegex =
+  /^[a-zA-Z0-9._%+-]+@(?:gmail\.com|[a-zA-Z0-9.-]+\.ac\.in)$/i;
+
+// Provider: Gmail, Yahoo or Indian academic email.
+const providerEmailRegex =
+  /^[a-zA-Z0-9._%+-]+@(?:gmail\.com|yahoo\.com|[a-zA-Z0-9.-]+\.ac\.in)$/i;
+
+// ========================================
 // REGISTER USER
 // ========================================
 const registerUser = async (req, res) => {
@@ -24,13 +36,31 @@ const registerUser = async (req, res) => {
     } = req.body;
 
     // Validate required fields.
-    if (!name?.trim() || !email?.trim() || !phone?.trim() || !password) {
+    if (
+      typeof name !== "string" ||
+      typeof email !== "string" ||
+      typeof phone !== "string" ||
+      typeof password !== "string" ||
+      !name.trim() ||
+      !email.trim() ||
+      !phone.trim() ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
         message: "Please provide name, email, phone and password.",
       });
     }
 
+    // Validate name.
+    if (name.trim().length < 2 || name.trim().length > 60) {
+      return res.status(400).json({
+        success: false,
+        message: "Name must contain between 2 and 60 characters.",
+      });
+    }
+
+    // Validate password.
     if (password.length < 6) {
       return res.status(400).json({
         success: false,
@@ -38,10 +68,32 @@ const registerUser = async (req, res) => {
       });
     }
 
+    // Normalize email.
     const normalizedEmail = email.trim().toLowerCase();
 
-    // Never allow public registration as an administrator.
+    // Never allow public registration as administrator.
     const userRole = role === "provider" ? "provider" : "customer";
+
+    // ========================================
+    // ROLE-BASED EMAIL VALIDATION
+    // ========================================
+
+    const emailRegex =
+      userRole === "provider" ? providerEmailRegex : customerEmailRegex;
+
+    if (!emailRegex.test(normalizedEmail)) {
+      return res.status(400).json({
+        success: false,
+        message:
+          userRole === "provider"
+            ? "Provider registration allows only Gmail (@gmail.com), Yahoo (@yahoo.com) or academic (.ac.in) email addresses."
+            : "Customer registration allows only Gmail (@gmail.com) or academic (.ac.in) email addresses.",
+      });
+    }
+
+    // ========================================
+    // CHECK EXISTING USER
+    // ========================================
 
     const existingUser = await User.findOne({
       email: normalizedEmail,
@@ -57,6 +109,7 @@ const registerUser = async (req, res) => {
     // ========================================
     // VALIDATE LOCATION
     // ========================================
+
     let savedLocation;
 
     const hasLatitude =
@@ -90,8 +143,7 @@ const registerUser = async (req, res) => {
         });
       }
 
-      // If the frontend sends a GeoJSON location too,
-      // ensure it agrees with the validated coordinates.
+      // Ensure GeoJSON matches supplied coordinates.
       if (location !== undefined) {
         const coordinates = location?.coordinates;
 
@@ -117,7 +169,7 @@ const registerUser = async (req, res) => {
         coordinates: [lng, lat],
       };
     } else if (location !== undefined) {
-      // Also support clients that submit GeoJSON directly.
+      // Support direct GeoJSON submissions.
       const coordinates = location?.coordinates;
 
       if (
@@ -158,22 +210,24 @@ const registerUser = async (req, res) => {
     // ========================================
     // CREATE USER
     // ========================================
+
     const userData = {
       name: name.trim(),
       email: normalizedEmail,
       phone: phone.trim(),
-      address: address?.trim() || "",
-      city: city?.trim() || "",
-      state: state?.trim() || "",
+      address: typeof address === "string" ? address.trim() : "",
+      city: typeof city === "string" ? city.trim() : "",
+      state: typeof state === "string" ? state.trim() : "",
       password,
       role: userRole,
     };
 
-    // Only store a location when valid coordinates were provided.
+    // Save location only when valid coordinates exist.
     if (savedLocation) {
       userData.location = savedLocation;
     }
 
+    // Password is automatically hashed by User pre-save middleware.
     const user = await User.create(userData);
 
     const token = generateToken(user);
@@ -188,7 +242,7 @@ const registerUser = async (req, res) => {
     console.error("Registration Error:", error);
 
     if (error.code === 11000) {
-      return res.status(400).json({
+      return res.status(409).json({
         success: false,
         message: "User with this email already exists.",
       });
@@ -216,7 +270,12 @@ const loginUser = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    if (!email?.trim() || !password) {
+    if (
+      typeof email !== "string" ||
+      !email.trim() ||
+      typeof password !== "string" ||
+      !password
+    ) {
       return res.status(400).json({
         success: false,
         message: "Please provide email and password.",
@@ -276,7 +335,12 @@ const changePassword = async (req, res) => {
   try {
     const { currentPassword, newPassword } = req.body;
 
-    if (!currentPassword || !newPassword) {
+    if (
+      typeof currentPassword !== "string" ||
+      !currentPassword ||
+      typeof newPassword !== "string" ||
+      !newPassword
+    ) {
       return res.status(400).json({
         success: false,
         message: "Please provide current password and new password.",
@@ -351,9 +415,12 @@ const forgotPassword = async (req, res) => {
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    const user = await User.findOne({ email: normalizedEmail });
 
-    // Always return the same public response to prevent email enumeration.
+    const user = await User.findOne({
+      email: normalizedEmail,
+    });
+
+    // Prevent email enumeration.
     const genericResponse = {
       success: true,
       message:
@@ -364,8 +431,10 @@ const forgotPassword = async (req, res) => {
       return res.status(200).json(genericResponse);
     }
 
-    // Generate a cryptographically secure token. Only its hash is stored.
+    // Generate secure reset token.
     const resetToken = crypto.randomBytes(32).toString("hex");
+
+    // Store only SHA-256 hash.
     const hashedToken = crypto
       .createHash("sha256")
       .update(resetToken)
@@ -386,6 +455,7 @@ const forgotPassword = async (req, res) => {
     const frontendUrl = (
       process.env.FRONTEND_URL || "http://localhost:5173"
     ).replace(/\/$/, "");
+
     const resetUrl = `${frontendUrl}/reset-password?token=${resetToken}`;
 
     try {
@@ -395,18 +465,44 @@ const forgotPassword = async (req, res) => {
         html: `
           <div style="font-family:Arial,sans-serif;max-width:600px;margin:auto;padding:24px;color:#1e293b;">
             <h2 style="color:#2563eb;">Reset your FIXNEAR password</h2>
-            <p>We received a request to reset the password for your FIXNEAR account.</p>
-            <p style="margin:28px 0;">
-              <a href="${resetUrl}" style="background:#2563eb;color:#ffffff;padding:13px 22px;text-decoration:none;border-radius:8px;display:inline-block;font-weight:bold;">Reset Password</a>
+
+            <p>
+              We received a request to reset the password
+              for your FIXNEAR account.
             </p>
-            <p>This link expires in <strong>15 minutes</strong> and can be used only once.</p>
-            <p>If you did not request a password reset, you can safely ignore this email.</p>
-            <p style="font-size:12px;color:#64748b;word-break:break-all;">If the button does not work, copy this link into your browser:<br/>${resetUrl}</p>
+
+            <p style="margin:28px 0;">
+              <a
+                href="${resetUrl}"
+                style="background:#2563eb;color:#ffffff;padding:13px 22px;text-decoration:none;border-radius:8px;display:inline-block;font-weight:bold;"
+              >
+                Reset Password
+              </a>
+            </p>
+
+            <p>
+              This link expires in
+              <strong>15 minutes</strong>
+              and can be used only once.
+            </p>
+
+            <p>
+              If you did not request a password reset,
+              you can safely ignore this email.
+            </p>
+
+            <p style="font-size:12px;color:#64748b;word-break:break-all;">
+              If the button does not work, copy this link
+              into your browser:<br/>
+              ${resetUrl}
+            </p>
           </div>
         `,
       });
     } catch (emailError) {
-      // Do not reveal whether the email exists. Remove the unusable token.
+      console.error("Password Reset Email Error:", emailError);
+
+      // Remove unusable reset token.
       await User.updateOne(
         { _id: user._id },
         {
@@ -421,6 +517,7 @@ const forgotPassword = async (req, res) => {
     return res.status(200).json(genericResponse);
   } catch (error) {
     console.error("Forgot Password Error:", error);
+
     return res.status(500).json({
       success: false,
       message: "Unable to process the password reset request right now.",
@@ -453,7 +550,9 @@ const resetPassword = async (req, res) => {
 
     const user = await User.findOne({
       resetPasswordToken: hashedToken,
-      resetPasswordExpires: { $gt: new Date() },
+      resetPasswordExpires: {
+        $gt: new Date(),
+      },
     }).select("+resetPasswordToken +resetPasswordExpires");
 
     if (!user || !user.isActive) {
@@ -463,14 +562,16 @@ const resetPassword = async (req, res) => {
       });
     }
 
-    // Hash manually because updateOne() does not run save middleware.
+    // Hash manually because updateOne does not run save middleware.
     const hashedPassword = await bcrypt.hash(password, 10);
 
     const updateResult = await User.updateOne(
       {
         _id: user._id,
         resetPasswordToken: hashedToken,
-        resetPasswordExpires: { $gt: new Date() },
+        resetPasswordExpires: {
+          $gt: new Date(),
+        },
         isActive: true,
       },
       {
@@ -490,12 +591,14 @@ const resetPassword = async (req, res) => {
         message: "This password reset link is invalid or has expired.",
       });
     }
+
     return res.status(200).json({
       success: true,
       message: "Password reset successful. You can now log in.",
     });
   } catch (error) {
     console.error("Reset Password Error:", error);
+
     return res.status(500).json({
       success: false,
       message: "Unable to reset the password right now. Please try again.",
